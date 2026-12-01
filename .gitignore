@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+/bin/
+/work/
+/outputs/
+*.exe
+*.test
+coverage.out
+coverage.html
+.idea/
+.vscode/
+.DS_Store
+/loadtest/results/*
+!/loadtest/results/.gitkeep

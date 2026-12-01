@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: webhook_test
+          POSTGRES_PASSWORD: webhook_test_local
+          POSTGRES_DB: webhook_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U webhook_test -d webhook_test"
+          --health-interval 3s
+          --health-timeout 2s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://webhook_test:webhook_test_local@localhost:5432/webhook_test?sslmode=disable
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Check formatting
+        shell: bash
+        run: |
+          files=$(gofmt -l cmd internal tests)
+          if [ -n "$files" ]; then
+            echo "$files"
+            exit 1
+          fi
+      - name: Check module files
+        run: go mod tidy -diff
+      - name: Vet
+        run: go vet ./...
+      - name: Check known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: Tests with race detector and PostgreSQL
+        shell: bash
+        run: |
+          test -n "$TEST_DATABASE_URL"
+          go test -race -count=1 -timeout=3m ./...
+      - name: Build app and receiver
+        run: go build -trimpath -o bin/ ./cmd/app ./cmd/receiver
+      - name: Validate Compose
+        run: docker compose config --quiet
+      - name: Validate Prometheus and alert rules
+        run: |
+          docker compose --profile monitoring run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
+          docker compose --profile monitoring run --rm --no-deps --entrypoint promtool --workdir /etc/prometheus prometheus test rules alerts.test.yml
+      - name: Validate load test scripts
+        run: |
+          docker compose --profile loadtest run --rm --no-deps k6 inspect /scripts/api.js
+          docker compose --profile loadtest run --rm --no-deps k6 inspect /scripts/idempotency.js
+          docker compose --profile loadtest run --rm --no-deps k6 inspect /scripts/delivery.js
+
+  failure-scenarios:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Crash, restart, timeouts and attempt exhaustion
+        env:
+          RUN_COMPOSE_E2E: '1'
+          GOTOOLCHAIN: local
+        run: go test -count=1 -timeout=12m -v ./tests/e2e

@@ -1,0 +1,7 @@
+.git
+.env
+.env.*
+bin
+work
+outputs
+coverage.*

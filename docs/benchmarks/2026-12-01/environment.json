@@ -1,0 +1,55 @@
+{
+  "finished_utc": "2026-12-01T16:01:41.9493904+03:00",
+  "dashboard_panels": 12,
+  "docker": {
+    "version": "27.2.0",
+    "os_type": "linux",
+    "architecture": "x86_64",
+    "cpus": 16,
+    "memory_bytes": 7894036480,
+    "kernel": "5.15.153.1-microsoft-standard-WSL2"
+  },
+  "database": {
+    "total": 1102,
+    "delivered": 1102,
+    "failed": 0,
+    "pending": 0,
+    "processing": 0,
+    "unique_keys": 1102,
+    "total_attempts": 1102,
+    "race_rows": 1
+  },
+  "latency_histogram_count": 1102.0,
+  "started_utc": "2026-12-01T16:00:05.0147426+03:00",
+  "grafana_version": "13.3.2",
+  "caveats": [
+    "Short controlled functional benchmark, not maximum capacity or production SLA",
+    "HTTP timing excludes connection establishment; delivery latency uses DB timestamps at millisecond precision",
+    "Setup seeds and delivery polling are excluded from custom API read/create latency trends"
+  ],
+  "prometheus_version": "3.16.0",
+  "app_image": "sha256:52606ed56bba7c9db586bd5072d0f78cb23dc37ab93f85f6438d80efdf4be287",
+  "prometheus_delivered": 1102.0,
+  "grafana_backend_query": "passed",
+  "k6_version": "2.4.0",
+  "environment": "Docker Desktop Linux containers on the same local Windows host; generator, API, PostgreSQL and receiver share resources",
+  "go_version": "1.27.4 (Dockerfile)",
+  "settings": {
+    "worker_poll_ms": 250,
+    "workers": 4,
+    "service_cpu_memory_limits": "not set",
+    "receiver_status": 204,
+    "queue_sample_seconds": 5,
+    "prometheus_scrape_seconds": 5,
+    "receiver_delay_ms": 0,
+    "delivery_timeout_seconds": 3,
+    "db_max_connections": 10,
+    "claim_lease_seconds": 15
+  },
+  "receiver_stats": {
+    "requests": 1102,
+    "in_flight": 0
+  },
+  "source_state": "Local uncommitted working tree; no remote publication",
+  "race_payload_value": 1
+}

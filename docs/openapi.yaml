@@ -1,0 +1,262 @@
+openapi: 3.0.3
+info:
+  title: Reliable Webhook Delivery Service
+  version: 0.6.0
+  description: Queues events for asynchronous HTTP delivery with bounded retries and expired-claim recovery.
+servers:
+  - url: http://localhost:8080
+paths:
+  /api/v1/webhooks:
+    post:
+      operationId: createWebhook
+      summary: Queue a webhook event
+      description: Exact allowed URL required. Body limit is 1 MiB. Matching replays return 200; different data returns 409. JSON equality uses PostgreSQL JSONB.
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256, pattern: '^[!-~]+$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [url, payload]
+              properties:
+                url: {type: string, format: uri, maxLength: 2048, example: 'http://receiver:8081/events'}
+                payload:
+                  description: Any JSON value supported by PostgreSQL JSONB, including null.
+      responses:
+        '202':
+          description: Event queued with a maximum of five delivery attempts
+          headers:
+            Location: {schema: {type: string}, description: Relative event path}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Accepted'}
+        '200':
+          description: Existing event with equivalent URL and payload
+          headers:
+            Location: {schema: {type: string}}
+            Idempotency-Replayed: {schema: {type: string, enum: ['true']}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Accepted'}
+        '400': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '415': {$ref: '#/components/responses/Error'}
+        '408': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    get:
+      operationId: listWebhooks
+      summary: List event summaries, newest first
+      description: Ordered by created_at DESC, id DESC. Offset pagination is not a snapshot. Repeated and unknown query parameters are rejected.
+      parameters:
+        - in: query
+          name: limit
+          schema: {type: integer, format: int32, minimum: 1, maximum: 100, default: 20}
+        - in: query
+          name: offset
+          schema: {type: integer, format: int32, minimum: 0, maximum: 2147483647, default: 0}
+      responses:
+        '200':
+          description: A page without payloads or private claim fields
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, limit, offset, has_more]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Summary'}}
+                  limit: {type: integer, format: int32}
+                  offset: {type: integer, format: int32}
+                  has_more: {type: boolean}
+        '400': {$ref: '#/components/responses/Error'}
+        '408': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /api/v1/webhooks/{id}:
+    get:
+      operationId: getWebhook
+      summary: Get an event and its state
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Event details without private claim fields
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Summary'
+                  - type: object
+                    required: [payload, next_retry_at]
+                    properties:
+                      payload:
+                        description: Original event body as PostgreSQL JSONB.
+                      next_retry_at: {type: string, format: date-time}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '408': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /api/v1/webhooks/{id}/attempts:
+    get:
+      operationId: listWebhookAttempts
+      summary: List delivery attempts, oldest first
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+        - in: query
+          name: limit
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - in: query
+          name: offset
+          schema: {type: integer, minimum: 0, maximum: 2147483647, default: 0}
+      responses:
+        '200':
+          description: History since schema migration 2; unknown HTTP results are omitted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, limit, offset, has_more]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Attempt'}}
+                  limit: {type: integer}
+                  offset: {type: integer}
+                  has_more: {type: boolean}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '408': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /api/v1/webhooks/{id}/retry:
+    post:
+      operationId: retryWebhook
+      summary: Queue a failed event for five additional attempts
+      description: Empty body required. Keeps event ID, payload and attempt history. Requires current allowed URL. The same key for the same event returns replay without requeueing, even after another failure. Attempts remain cumulative. No authentication; local use only.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256, pattern: '^[!-~]+$'}
+      responses:
+        '202':
+          description: Retry accepted; worker may already have changed the returned state
+          headers:
+            Location: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Summary'}
+        '200':
+          description: Previously accepted retry; current event state returned
+          headers:
+            Location: {schema: {type: string}}
+            Idempotency-Replayed: {schema: {type: string, enum: ['true']}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Summary'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '408': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /health:
+    get:
+      operationId: health
+      responses:
+        '200':
+          description: HTTP server is alive
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+  /ready:
+    get:
+      operationId: readiness
+      responses:
+        '200':
+          description: PostgreSQL ping succeeded; schema version is not checked
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+        '503':
+          description: PostgreSQL unavailable or shutdown started
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+  /metrics:
+    get:
+      operationId: metrics
+      responses:
+        '200':
+          description: HTTP counters, durations and Go runtime metrics
+          content:
+            text/plain:
+              schema: {type: string}
+components:
+  responses:
+    Error:
+      description: See error.code; messages do not expose database details or input values.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: {type: string}
+                  message: {type: string}
+  schemas:
+    Attempt:
+      type: object
+      required: [attempt, started_at, outcome]
+      properties:
+        attempt: {type: integer, minimum: 1}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        outcome: {type: string, enum: [processing, retry, delivered, failed, expired]}
+        http_status: {type: integer, minimum: 100, maximum: 599}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        error: {type: string, description: Sanitized delivery reason; no raw network or PostgreSQL messages}
+    Accepted:
+      type: object
+      required: [id, status, attempts]
+      properties:
+        id: {type: string, format: uuid}
+        status: {type: string, enum: [pending, processing, delivered, failed]}
+        attempts: {type: integer, format: int32, minimum: 0}
+    Summary:
+      type: object
+      required: [id, url, status, attempts, max_attempts, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        url: {type: string, format: uri}
+        status: {type: string, enum: [pending, processing, delivered, failed]}
+        attempts: {type: integer, format: int32, minimum: 0}
+        max_attempts: {type: integer, format: int32, minimum: 1}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        delivered_at: {type: string, format: date-time}
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [ok, ready, not_ready]}

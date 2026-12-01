@@ -1,0 +1,40 @@
+groups:
+  - name: webhook
+    rules:
+      - alert: WebhookAppDown
+        expr: up{job="webhook-app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Webhook app cannot be scraped
+          description: Inspect app logs and readiness.
+      - alert: WebhookQueueSnapshotUnavailable
+        expr: |
+          (up{job="webhook-app"} == 1) unless on(job, instance)
+          ((webhook_queue_snapshot_success == 1) and on(job, instance)
+          (time() - webhook_queue_snapshot_timestamp_seconds < 30))
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Queue metrics are unavailable or stale
+          description: Old queue values must not be interpreted as a fresh empty queue.
+      - alert: WebhookQueueLag
+        expr: |
+          (webhook_queue_oldest_due_age_seconds > 30)
+          and on(job, instance) (webhook_queue_snapshot_success == 1)
+          and on(job, instance) (time() - webhook_queue_snapshot_timestamp_seconds < 30)
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Due webhooks have been waiting over 30 seconds
+          description: Inspect worker throughput and receiver availability.
+      - alert: WebhookPersistenceErrors
+        expr: increase(webhook_delivery_results_total{job="webhook-app",outcome="persist_error"}[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Delivery result could not be persisted
+          description: Inspect database availability; duplicate delivery may occur during recovery.

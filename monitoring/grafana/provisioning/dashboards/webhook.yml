@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: Webhook Delivery
+    folder: Webhook Delivery
+    type: file
+    disableDeletion: false
+    allowUiUpdates: false
+    updateIntervalSeconds: 10
+    options:
+      path: /var/lib/grafana/dashboards

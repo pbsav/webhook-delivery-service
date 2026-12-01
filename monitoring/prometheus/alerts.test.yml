@@ -1,0 +1,61 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 15s
+tests:
+  - name: app unavailable
+    interval: 15s
+    input_series:
+      - series: 'up{job="webhook-app",instance="app:8080"}'
+        values: '0+0x12'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: WebhookAppDown
+        exp_alerts:
+          - exp_labels: {job: webhook-app, instance: 'app:8080', severity: critical}
+            exp_annotations:
+              summary: Webhook app cannot be scraped
+              description: Inspect app logs and readiness.
+  - name: invalid queue sample suppresses backlog alarm
+    interval: 15s
+    input_series:
+      - series: 'up{job="webhook-app",instance="app:8080"}'
+        values: '1+0x12'
+      - series: 'webhook_queue_snapshot_success{job="webhook-app",instance="app:8080"}'
+        values: '0+0x12'
+      - series: 'webhook_queue_snapshot_timestamp_seconds{job="webhook-app",instance="app:8080"}'
+        values: '0+15x12'
+      - series: 'webhook_queue_oldest_due_age_seconds{job="webhook-app",instance="app:8080"}'
+        values: '120+0x12'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: WebhookQueueLag
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: WebhookQueueSnapshotUnavailable
+        exp_alerts:
+          - exp_labels: {job: webhook-app, instance: 'app:8080', severity: warning}
+            exp_annotations:
+              summary: Queue metrics are unavailable or stale
+              description: Old queue values must not be interpreted as a fresh empty queue.
+  - name: fresh backlog is actionable
+    interval: 15s
+    input_series:
+      - series: 'up{job="webhook-app",instance="app:8080"}'
+        values: '1+0x12'
+      - series: 'webhook_queue_snapshot_success{job="webhook-app",instance="app:8080"}'
+        values: '1+0x12'
+      - series: 'webhook_queue_snapshot_timestamp_seconds{job="webhook-app",instance="app:8080"}'
+        values: '0+15x12'
+      - series: 'webhook_queue_oldest_due_age_seconds{job="webhook-app",instance="app:8080"}'
+        values: '120+0x12'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: WebhookQueueSnapshotUnavailable
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: WebhookQueueLag
+        exp_alerts:
+          - exp_labels: {job: webhook-app, instance: 'app:8080', severity: warning}
+            exp_annotations:
+              summary: Due webhooks have been waiting over 30 seconds
+              description: Inspect worker throughput and receiver availability.
